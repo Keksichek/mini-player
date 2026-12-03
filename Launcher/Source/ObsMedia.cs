@@ -13,7 +13,14 @@ namespace WidgetLauncher;
 public sealed partial class ObsBridge
 {
  public const long MaxMediaBytes=100*1024*1024;
- public System.Collections.Generic.KeyValuePair<string,string>[] MediaItems(){lock(gate)return Settings.Media.Where(x=>ObsAppearance.ValidMediaId(x.Key)).OrderBy(x=>x.Value).ToArray();}
+ public System.Collections.Generic.KeyValuePair<string,string>[] MediaItems(bool includeHidden=false){lock(gate)return Settings.Media.Where(x=>ObsAppearance.ValidMediaId(x.Key)&&(includeHidden||!Settings.HiddenMedia.Contains(x.Key))).OrderBy(x=>x.Value).ToArray();}
+ public bool IsMediaListed(string id){lock(gate)return ObsAppearance.ValidMediaId(id)&&Settings.Media.ContainsKey(id)&&!Settings.HiddenMedia.Contains(id);}
+ // The picker is a library, not the owner of files used by live overlays, presets or undo.
+ public void RemoveMediaFromList(string id){lock(gate){
+  if(!ObsAppearance.ValidMediaId(id)||!Settings.Media.ContainsKey(id))throw new InvalidDataException("Выберите загруженный файл.");
+  if(!Settings.HiddenMedia.Add(id))return;
+  try{Save();}catch{Settings.HiddenMedia.Remove(id);throw;}
+ }}
  public string? MediaPath(string id,bool poster=false){lock(gate){
   if(!ObsAppearance.ValidMediaId(id)||!Settings.Media.ContainsKey(id))return null;
   string path=Path.Combine(manager.Root,"Data","ObsMedia",id+(poster?".poster.png":""));WidgetManager.RejectLinks(path);
@@ -41,12 +48,12 @@ public sealed partial class ObsBridge
   lock(gate){
    string folder=Path.Combine(manager.Root,"Data","ObsMedia");WidgetManager.RejectLinks(folder);Directory.CreateDirectory(folder);
    string path=Path.Combine(folder,id),posterPath=path+".poster.png",temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-   WidgetManager.RejectLinks(path);WidgetManager.RejectLinks(posterPath);bool existed=File.Exists(path),hadPoster=File.Exists(posterPath);Settings.Media.TryGetValue(id,out var old);
+   WidgetManager.RejectLinks(path);WidgetManager.RejectLinks(posterPath);bool existed=File.Exists(path),hadPoster=File.Exists(posterPath),wasHidden=Settings.HiddenMedia.Contains(id);Settings.Media.TryGetValue(id,out var old);
    try{
     if(!existed){using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){input.CopyTo(output);output.Flush(true);}File.Move(temp,path);}
     if(poster!=null&&!hadPoster){using var output=new FileStream(posterPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);output.Write(poster);}
-    Settings.Media[id]=Path.GetFileName(source);Save();return id;
-   }catch{if(old==null)Settings.Media.Remove(id);else Settings.Media[id]=old;if(!existed&&File.Exists(path))File.Delete(path);if(!hadPoster&&File.Exists(posterPath))File.Delete(posterPath);throw;}
+    Settings.Media[id]=Path.GetFileName(source);Settings.HiddenMedia.Remove(id);Save();return id;
+   }catch{if(old==null)Settings.Media.Remove(id);else Settings.Media[id]=old;if(wasHidden)Settings.HiddenMedia.Add(id);if(!existed&&File.Exists(path))File.Delete(path);if(!hadPoster&&File.Exists(posterPath))File.Delete(posterPath);throw;}
    finally{if(File.Exists(temp))File.Delete(temp);}
   }
  }

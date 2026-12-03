@@ -28,6 +28,19 @@ class ObsChecks{
   string invalidFile=Path.Combine(root,"invalid.png");File.WriteAllText(invalidFile,"<html>not an image</html>");bool rejected=false;try{bridge.ImportMedia(invalidFile);}catch{rejected=true;}Check(rejected,"Disguised image is rejected");
   string huge=Path.Combine(root,"huge.mp4");using(var file=File.Create(huge))file.SetLength(ObsBridge.MaxMediaBytes+1);rejected=false;try{bridge.ImportMedia(huge);}catch{rejected=true;}Check(rejected,"Oversized video is rejected before reading into memory");File.Delete(huge);
   var history=new ObsHistory(appearance);var changed=appearance.Copy();changed.MediaId="";changed.MediaOpacity=.8;history.Record(changed);Check(history.Undo()!.MediaId==id&&history.Redo()!.MediaId=="","Background changes participate in undo and redo");
+  string otherId=bridge.ImportMedia(Path.Combine(Environment.CurrentDirectory,"screenshots","preview.png"));
+  string savedState=JsonSerializer.Serialize(bridge.Entry(widget.Id).Appearance),savedPreset=JsonSerializer.Serialize(bridge.Settings.PlayerPresets["Media"]);
+  bool failed=false;try{bridge.RemoveMediaFromList("../outside.png");}catch{failed=true;}Check(failed&&bridge.IsMediaListed(id),"Invalid library removal cannot affect stored files");
+  using(var locked=new FileStream(Path.Combine(root,"Data","obs-settings.json"),FileMode.Open,FileAccess.Read,FileShare.Read)){
+   failed=false;try{bridge.RemoveMediaFromList(id);}catch{failed=true;}Check(failed&&bridge.IsMediaListed(id),"Failed settings save rolls back library removal");
+  }
+  bridge.RemoveMediaFromList(id);Check(!bridge.IsMediaListed(id)&&bridge.MediaItems().Length==1&&bridge.IsMediaListed(otherId),"Only selected background disappears from suggested list");
+  Check(File.Exists(bridge.MediaPath(id))&&File.Exists(bridge.MediaPath(id,true)),"Removing a suggestion preserves files used by presets and history");
+  Check(JsonSerializer.Serialize(bridge.Entry(widget.Id).Appearance)==savedState&&JsonSerializer.Serialize(bridge.Settings.PlayerPresets["Media"])==savedPreset,"Library cleanup preserves live appearance and saved presets");
+  Check((await client.GetAsync(url)).IsSuccessStatusCode,"Live OBS keeps access to unlisted background");
+  using(var restored=new ObsBridge(new WidgetManager(root))){Check(!restored.IsMediaListed(id)&&restored.IsMediaListed(otherId)&&restored.Settings.PlayerPresets["Media"].MediaId==id&&File.Exists(restored.MediaPath(id)),"Removed suggestions stay removed after restart without breaking presets");}
+  File.WriteAllBytes(original,expected);Check(bridge.ImportMedia(original)==id&&bridge.IsMediaListed(id)&&bridge.MediaItems().Length==2,"Reimport restores suggestion without duplicating stored media");
+  Check(File.Exists(original),"Library cleanup never deletes original user file");
  }
  static async Task<int> Main(string[] args){try{
  var root=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.Combine(root,"Catalog"));

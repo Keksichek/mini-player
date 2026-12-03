@@ -97,10 +97,19 @@ public sealed class ObsAppearanceEditor:Window
  }
  public void ImportFont(string path){if(fontStore==null)throw new InvalidOperationException("Хранилище шрифтов недоступно.");if(new FileInfo(path).Length>20*1024*1024)throw new InvalidDataException("Размер шрифта не должен превышать 20 МБ.");_ = new GlyphTypeface(new Uri(Path.GetFullPath(path)));string id=fontStore.ImportFont(path);draft.FontId=id;BuildControls();Draw();feedback.Text="Шрифт загружен. Нажмите «Применить в OBS», чтобы использовать его в эфире.";}
  internal void UseMedia(string id){draft.MediaId=id;BuildControls();Draw();}
+ internal void RemoveSelectedMediaFromList(){
+  if(fontStore==null||!fontStore.IsMediaListed(draft.MediaId))return;
+  try{fontStore.RemoveMediaFromList(draft.MediaId);UseMedia("");feedback.Text="Файл убран из списка. Фон в эфире и сохранённые пресеты не изменены.";}
+  catch(Exception ex){feedback.Text="Не удалось убрать файл из списка: "+ex.Message;}
+ }
  void MediaControls(){
   Heading("Фон из файла");if(fontStore==null)return;
-  var entries=fontStore.MediaItems();var ids=entries.Select(x=>x.Key).ToArray();
+  var entries=fontStore.MediaItems().ToList();
+  // A preset or Undo may use an unlisted file: show the actual background, not "Только цвет".
+  if(draft.MediaId.Length>0&&!entries.Any(x=>x.Key==draft.MediaId)){var current=fontStore.MediaItems(true).FirstOrDefault(x=>x.Key==draft.MediaId);if(current.Key!=null)entries.Insert(0,new(current.Key,current.Value+" (из оформления)"));}
+  var ids=entries.Select(x=>x.Key).ToArray();
   Combo("Цвет или загруженный файл",new[]{"Только цвет"}.Concat(entries.Select(x=>x.Value)).ToArray(),Array.IndexOf(ids,draft.MediaId)+1,i=>UseMedia(i==0?"":ids[i-1]));
+  var remove=Button("Убрать из списка",RemoveSelectedMediaFromList);remove.IsEnabled=fontStore.IsMediaListed(draft.MediaId);remove.ToolTip="Убирает выбранный файл из предложенных. Исходный файл, фон в эфире и сохранённые пресеты сохраняются. Повторная загрузка вернёт его в список.";controls.Children.Add(remove);
   var load=Button("Загрузить картинку, GIF или видео…",()=>{});load.Click+=async(_,_)=>{
    var dialog=new Microsoft.Win32.OpenFileDialog{Title="Фон плеера для OBS",Filter="Изображения и видео|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.mp4;*.webm",CheckFileExists=true};if(dialog.ShowDialog(this)!=true)return;
    load.IsEnabled=false;feedback.Text="Загрузка фона…";try{string id=await System.Threading.Tasks.Task.Run(()=>fontStore.ImportMedia(dialog.FileName));if(IsLoaded){UseMedia(id);feedback.Text="Фон загружен. Нажмите «Применить в OBS».";}}catch(Exception ex){feedback.Text="Не удалось загрузить фон: "+ex.Message;}finally{load.IsEnabled=true;}

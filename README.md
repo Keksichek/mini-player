@@ -1,10 +1,10 @@
 # VibeWidgetsHub · лаунчер виджетов для Windows
 
-**Ветка: `keksichek/launcher` · пре-релиз: `0.3.2-alpha.1` · Windows x64**
+**Ветка: `keksichek/launcher` · пре-релиз: `0.3.2-alpha.2` · Windows x64**
 
 Здесь развивается лаунчер: установка и запуск виджетов, общий каталог, настройки, обновления и интеграция с OBS. В сборку входят **мини-плеер** и **заметки**. Код плеера в этой ветке также содержит изменения, необходимые для работы внутри хаба.
 
-[Скачать установщик](https://github.com/Keksichek/mini-player/releases/download/launcher-v0.3.2-alpha.1/WidgetLauncher-Setup.exe) · [Описание пре-релиза и файлы проверки](https://github.com/Keksichek/mini-player/releases/tag/launcher-v0.3.2-alpha.1) · [Подробное руководство](Launcher/README.md) · [История изменений](CHANGELOG.md)
+[Скачать установщик](https://github.com/Keksichek/mini-player/releases/download/launcher-v0.3.2-alpha.2/WidgetLauncher-Setup.exe) · [Описание пре-релиза и файлы проверки](https://github.com/Keksichek/mini-player/releases/tag/launcher-v0.3.2-alpha.2) · [Подробное руководство](Launcher/README.md) · [История изменений](CHANGELOG.md)
 
 ## Назначение веток
 
@@ -86,7 +86,7 @@ pwsh -NoProfile -File .\Build-Launcher.ps1 -NotesPackage C:\Builds\notes.zip
 
 ## Проверка и дальнейшая работа
 
-Для выпуска `0.3.2-alpha.1` прошли 255 проверок HTTP, редактора, установщика и браузерного отображения. Выполнены пробная установка и запуск с комплектной средой. Видео WebM проверено в Chromium; ручной эфир в OBS в этот прогон не входил. Подробности — в `AUDIT.txt` в [пре-релизе](https://github.com/Keksichek/mini-player/releases/tag/launcher-v0.3.2-alpha.1).
+Для выпуска `0.3.2-alpha.2` прошли 169 проверок HTTP и редактора, включая очистку списка, сохранение пресетов и отмену действий. Проверены сборка и запуск установленной копии. Видеовоспроизведение и установщик подробно проверялись в предыдущем выпуске 0.3.2-alpha.1. Подробности — в `AUDIT.txt` в [пре-релизе](https://github.com/Keksichek/mini-player/releases/tag/launcher-v0.3.2-alpha.2).
 
 Текущее направление ветки — развитие хаба и интеграций. Следующие этапы: расширение редакторов на другие виджеты и дальнейшая свободная настройка настольного плеера. Эти этапы не следует считать уже реализованными возможностями текущего OBS-редактора.
 

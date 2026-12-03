@@ -41,6 +41,12 @@ static class ObsEditorChecks{
   var animation=All<CheckBox>(editor).Single(x=>Equals(x.Content,"Анимация GIF / видео"));animation.IsChecked=false;animation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Check(!Draft(editor).MediaAnimate&&!renderer.AnimationRunning,"Animation toggle stops GIF preview");
   foreach(var shape in new[]{"circle","rectangle","rounded"}){var a=Draft(editor);a.Shape=shape;editor.ClearSelection();Check(All<Canvas>(editor).Any(x=>shape=="circle"?x.Clip is EllipseGeometry:x.Clip is RectangleGeometry),"Background is clipped with body: "+shape);}
   var content=(FrameworkElement)editor.Content;editor.Content=null;var background=new Border{Background=editor.Background,Child=content};editor.Content=background;background.Measure(new Size(1080,760));background.Arrange(new Rect(0,0,1080,760));background.UpdateLayout();var bitmap=new RenderTargetBitmap(1080,760,96,96,PixelFormats.Pbgra32);bitmap.Render(background);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));using(var output=File.Create(preview))png.Save(output);
+  var remove=All<Button>(editor).Single(x=>Equals(x.Content,"Убрать из списка"));Check(remove.IsEnabled,"Selected listed media enables remove button");remove.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+  Check(Draft(editor).MediaId==""&&!store.IsMediaListed(id)&&All<Button>(editor).Single(x=>Equals(x.Content,"Убрать из списка")).IsEnabled==false,"Remove button clears current draft choice and disables for plain color");
+  Check(!All<ComboBox>(editor).Any(x=>x.Items.OfType<string>().Any(s=>s.Contains("animated.gif"))),"Removed file disappears from picker suggestions");
+  editor.Undo();Check(Draft(editor).MediaId==id&&renderer.FrameCount==2&&!store.IsMediaListed(id),"Undo restores usable background without relisting removed suggestion");
+  Check(All<ComboBox>(editor).Any(x=>(x.SelectedItem as string)?.Contains("из оформления")==true),"Picker accurately names restored unlisted background");
+  editor.Redo();Check(Draft(editor).MediaId=="","Redo returns to plain background");
   Check(applies==0,"Import and all background changes leave live stream untouched");editor.Close();Check(!renderer.AnimationRunning,"Closing editor releases animation timer");
  }
  static int Selected(ObsAppearanceEditor editor)=>((HashSet<string>)typeof(ObsAppearanceEditor).GetField("selection",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(editor)!).Count;
