@@ -21,7 +21,7 @@ public sealed partial class LauncherWindow
 }
 public sealed class ObsAppearanceEditor:Window
 {
- readonly ObsHistory history;readonly Button undoButton,redoButton;int historyEditDepth;
+ readonly ObsBackgroundPreview mediaPreview=new();readonly ObsHistory history;readonly Button undoButton,redoButton;int historyEditDepth;
  readonly ObsBridge? fontStore;readonly Dictionary<string,FontFamily> loadedFonts=new();readonly CheckBox gridToggle=new();readonly ComboBox gridStep=new();
  ObsAppearance draft;readonly Action<ObsAppearance> apply;readonly Action<string,ObsAppearance> savePreset;readonly Dictionary<string,ObsAppearance> saved;
  readonly StackPanel controls=new();readonly Canvas canvas=new(),surface=new(){Focusable=true},adorners=new(),viewport=new(){ClipToBounds=true};readonly Border stage=new();readonly TextBlock dimensions=new(),feedback=new();readonly Brush panel,ink,muted,accent;readonly Dictionary<string,string> labels=new(){["cover"]="Обложка",["title"]="Название",["artist"]="Исполнитель",["elapsed"]="Текущее время",["duration"]="Длительность",["bar"]="Шкала"};
@@ -30,6 +30,7 @@ public sealed class ObsAppearanceEditor:Window
  public ObsAppearanceEditor(Window owner,ObsAppearance initial,Dictionary<string,ObsAppearance> presets,Action<ObsAppearance> apply,Action<string,ObsAppearance> savePreset,Brush background,Brush panel,Brush ink,Brush muted,Brush accent,ObsBridge? fontStore=null){
   foreach(DictionaryEntry resource in owner.Resources)Resources[resource.Key]=resource.Value;
   this.fontStore=fontStore;Owner=owner;this.apply=apply;this.savePreset=savePreset;this.saved=presets;this.panel=panel;this.ink=ink;this.muted=muted;this.accent=accent;draft=initial.Copy();history=new ObsHistory(draft);
+  mediaPreview.ErrorChanged=message=>feedback.Text=message;StateChanged+=(_,_)=>{mediaPreview.Suspended=WindowState==WindowState.Minimized;mediaPreview.SyncPlayback();};
   Title="Оформление плеера для OBS";Width=Math.Min(1080,SystemParameters.WorkArea.Width-32);Height=Math.Min(760,SystemParameters.WorkArea.Height-32);MinWidth=Math.Min(720,Width);MinHeight=Math.Min(500,Height);WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=background;Foreground=ink;FontFamily=owner.FontFamily;
   var root=new DockPanel{Margin=new Thickness(20)};Content=root;var footer=new StackPanel();DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);feedback.Foreground=muted;feedback.Margin=new Thickness(0,10,0,8);footer.Children.Add(feedback);
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};footer.Children.Add(actions);
@@ -53,7 +54,7 @@ public sealed class ObsAppearanceEditor:Window
   surface.MouseLeftButtonUp+=(_,e)=>{if(dragging){PointerUp();e.Handled=true;}};
   surface.LostMouseCapture+=(_,_)=>{if(dragging){dragging=false;FinishHistoryEdit();BuildControls();Draw();}};
   stage.MouseLeftButtonDown+=(_,_)=>ClearSelection();stage.PreviewMouseRightButtonDown+=(_,e)=>{ClearSelection();e.Handled=true;};
-  Closed+=(_,_)=>colorDialog?.Close();PreviewKeyDown+=(_,e)=>{if(HistoryShortcut(e.Key,Keyboard.Modifiers,Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)){e.Handled=true;return;}if(e.Key==Key.Escape){if(selection.Count>0)ClearSelection();else Close();e.Handled=true;}};
+  Closed+=(_,_)=>{colorDialog?.Close();mediaPreview.Dispose();};PreviewKeyDown+=(_,e)=>{if(HistoryShortcut(e.Key,Keyboard.Modifiers,Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)){e.Handled=true;return;}if(e.Key==Key.Escape){if(selection.Count>0)ClearSelection();else Close();e.Handled=true;}};
   feedback.Text="Изменения пока только в предпросмотре.";BuildControls();Draw();
  }
  Button Button(string text,Action action,bool primary=false){var b=new Button{Content=text,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,0,8,8),Background=primary?accent:panel,Foreground=primary?Brushes.Black:ink,BorderThickness=new Thickness(0)};b.Click+=(_,_)=>action();return b;}
@@ -73,6 +74,7 @@ public sealed class ObsAppearanceEditor:Window
  void Combo(string label,string[] values,int selectedIndex,Action<int> changed){controls.Children.Add(new TextBlock{Text=label,Foreground=muted,Margin=new Thickness(0,5,0,4)});var c=new ComboBox{ItemsSource=values,SelectedIndex=selectedIndex,Padding=new Thickness(6),Margin=new Thickness(0,0,0,5)};c.SelectionChanged+=(_,_)=>{if(c.SelectedIndex>=0)changed(c.SelectedIndex);};controls.Children.Add(c);}
  void Slider(string label,double value,double min,double max,Action<double> change){
   var text=new TextBlock{Text=$"{label}: {value:0.##}",Foreground=muted,Margin=new Thickness(0,8,0,0)};controls.Children.Add(text);var slider=new Slider{Minimum=min,Maximum=max,Value=value,TickFrequency=1,IsSnapToTickEnabled=max>1,Margin=new Thickness(0,6,0,2)};
+  System.Windows.Automation.AutomationProperties.SetName(slider,label);
   bool editing=false;slider.PreviewMouseLeftButtonDown+=(_,_)=>{if(!editing){editing=true;BeginHistoryEdit();}};
   void Finish(){if(!editing)return;editing=false;FinishHistoryEdit();}
   slider.AddHandler(UIElement.MouseLeftButtonUpEvent,new MouseButtonEventHandler((_,_)=>Finish()),true);slider.LostMouseCapture+=(_,_)=>Finish();
@@ -85,6 +87,7 @@ public sealed class ObsAppearanceEditor:Window
   string suggested="Мой пресет";for(int n=2;saved.ContainsKey(suggested);n++)suggested="Мой пресет "+n;var name=new TextBox{Text=suggested,Margin=new Thickness(0,8,0,8),Padding=new Thickness(6),MaxLength=60};name.Background=panel;name.Foreground=ink;name.BorderBrush=muted;if(Resources["PresetTextBoxTemplate"] is ControlTemplate template)name.Template=template;controls.Children.Add(name);controls.Children.Add(Button("Сохранить пресет",()=>{try{if(string.IsNullOrWhiteSpace(name.Text))throw new Exception("Введите имя пресета.");savePreset(name.Text.Trim(),draft.Copy());feedback.Text="Пресет сохранён. Для изменения эфира нажмите «Применить».";BuildControls();}catch(Exception ex){feedback.Text=ex.Message;}}));
   Heading("Корпус");var shapes=new[]{"rounded","rectangle","circle"};Combo("Форма",new[]{"Скруглённый прямоугольник","Прямоугольник","Круг / овал"},Array.IndexOf(shapes,draft.Shape),i=>{draft.Shape=shapes[i];draft.Normalize();BuildControls();Draw();});
   controls.Children.Add(new TextBlock{Text="Размер корпуса меняется маркерами внешней рамки в предпросмотре.",TextWrapping=TextWrapping.Wrap,Foreground=muted});if(draft.Shape=="rounded")Slider("Скругление",draft.Radius,0,100,v=>draft.Radius=v);Slider("Непрозрачность фона",draft.Opacity,0,1,v=>draft.Opacity=v);Slider("Толщина рамки",draft.BorderWidth,0,8,v=>draft.BorderWidth=v);
+  MediaControls();
   Heading("Элементы");foreach(var key in ObsAppearance.Keys){var k=key;var check=new CheckBox{Content=labels[k],IsChecked=draft.Parts[k].Visible,Foreground=ink,Margin=new Thickness(0,4,0,4)};check.Click+=(_,_)=>{draft.Parts[k].Visible=check.IsChecked==true;Draw();};controls.Children.Add(check);}
   if(selection.Count==1){selected=selection.First();var part=draft.Parts[selected];Heading(labels[selected]);controls.Children.Add(new TextBlock{Text="Положение и размеры — мышью в предпросмотре.",TextWrapping=TextWrapping.Wrap,Foreground=muted});if(selected!="cover"&&selected!="bar")Slider("Размер текста",part.FontSize,8,48,v=>part.FontSize=v);}
   else controls.Children.Add(new TextBlock{Text=selection.Count>1?$"Выбрано элементов: {selection.Count}. Перетащите любой из них, чтобы переместить всю группу.":"Выберите элемент в предпросмотре. Shift + щелчок добавляет его к выделению.",TextWrapping=TextWrapping.Wrap,Foreground=muted,Margin=new Thickness(0,10,0,0)});
@@ -93,6 +96,24 @@ public sealed class ObsAppearanceEditor:Window
   controls.Children.Add(new TextBlock{Text="Длинные названия и имена исполнителей плавно прокручиваются в OBS автоматически.",TextWrapping=TextWrapping.Wrap,Foreground=muted,Margin=new Thickness(0,8,0,12)});controls.Children.Add(Button("Сбросить макет",()=>{draft=new();BuildControls();Draw();}));
  }
  public void ImportFont(string path){if(fontStore==null)throw new InvalidOperationException("Хранилище шрифтов недоступно.");if(new FileInfo(path).Length>20*1024*1024)throw new InvalidDataException("Размер шрифта не должен превышать 20 МБ.");_ = new GlyphTypeface(new Uri(Path.GetFullPath(path)));string id=fontStore.ImportFont(path);draft.FontId=id;BuildControls();Draw();feedback.Text="Шрифт загружен. Нажмите «Применить в OBS», чтобы использовать его в эфире.";}
+ internal void UseMedia(string id){draft.MediaId=id;BuildControls();Draw();}
+ void MediaControls(){
+  Heading("Фон из файла");if(fontStore==null)return;
+  var entries=fontStore.MediaItems();var ids=entries.Select(x=>x.Key).ToArray();
+  Combo("Цвет или загруженный файл",new[]{"Только цвет"}.Concat(entries.Select(x=>x.Value)).ToArray(),Array.IndexOf(ids,draft.MediaId)+1,i=>UseMedia(i==0?"":ids[i-1]));
+  var load=Button("Загрузить картинку, GIF или видео…",()=>{});load.Click+=async(_,_)=>{
+   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Фон плеера для OBS",Filter="Изображения и видео|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.mp4;*.webm",CheckFileExists=true};if(dialog.ShowDialog(this)!=true)return;
+   load.IsEnabled=false;feedback.Text="Загрузка фона…";try{string id=await System.Threading.Tasks.Task.Run(()=>fontStore.ImportMedia(dialog.FileName));if(IsLoaded){UseMedia(id);feedback.Text="Фон загружен. Нажмите «Применить в OBS».";}}catch(Exception ex){feedback.Text="Не удалось загрузить фон: "+ex.Message;}finally{load.IsEnabled=true;}
+  };controls.Children.Add(load);
+  controls.Children.Add(new TextBlock{Text="PNG, JPG, BMP и GIF — до 20 МБ. MP4 и WebM — до 100 МБ. Видео проигрывается по кругу без звука; поддержка кодека зависит от Windows и OBS.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=11});
+  if(draft.MediaId.Length==0)return;
+  var fits=new[]{"cover","contain","stretch"};Combo("Размещение",new[]{"Заполнить форму","Вписать целиком","Растянуть"},Array.IndexOf(fits,draft.MediaFit),i=>{draft.MediaFit=fits[i];Draw();});
+  Slider("Непрозрачность файла, %",draft.MediaOpacity*100,0,100,v=>draft.MediaOpacity=v/100);
+  Slider("Масштаб фона, %",draft.MediaScale*100,100,300,v=>draft.MediaScale=v/100);
+  Slider("Положение по X, %",draft.MediaX*100,0,100,v=>draft.MediaX=v/100);Slider("Положение по Y, %",draft.MediaY*100,0,100,v=>draft.MediaY=v/100);
+  var animation=new CheckBox{Content="Анимация GIF / видео",IsChecked=draft.MediaAnimate,Foreground=ink,Margin=new Thickness(0,8,0,8)};animation.Click+=(_,_)=>{draft.MediaAnimate=animation.IsChecked==true;Draw();};controls.Children.Add(animation);
+  controls.Children.Add(Button("Убрать файл с фона",()=>UseMedia("")));
+ }
  FontFamily PreviewFont(){if(draft.FontId!=""&&fontStore!=null){if(loadedFonts.TryGetValue(draft.FontId,out var family))return family;try{var path=fontStore.FontPath(draft.FontId);if(path!=null){family=Fonts.GetFontFamilies(new Uri(path)).First();loadedFonts[draft.FontId]=family;return family;}}catch{}}return new FontFamily(draft.Font);}
  Brush Brush(string value)=>new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
  internal void ClearSelection(){surface.Focus();bool wasDragging=dragging;dragging=false;surface.ReleaseMouseCapture();if(wasDragging)FinishHistoryEdit();selection.Clear();BuildControls();Draw();}
@@ -123,7 +144,7 @@ public sealed class ObsAppearanceEditor:Window
  }
  void Draw(){feedback.Text="Предпросмотр. Для передачи изменений в OBS нажмите «Применить».";draft.Normalize();if(historyEditDepth==0)history.Record(draft);UpdateHistoryButtons();selection.RemoveWhere(k=>!draft.Parts[k].Visible);gridToggle.IsChecked=draft.GridEnabled;gridStep.SelectedItem=draft.GridSize;canvas.Children.Clear();adorners.Children.Clear();canvas.Width=draft.Width;canvas.Height=draft.Height;surface.Width=draft.Width+32;surface.Height=draft.Height+32;adorners.Width=surface.Width;adorners.Height=surface.Height;FitPreview();
   bool ellipse=draft.Shape=="circle";double radius=draft.Shape=="rectangle"?0:draft.Radius;canvas.Clip=ellipse?new EllipseGeometry(new Rect(0,0,draft.Width,draft.Height)):new RectangleGeometry(new Rect(0,0,draft.Width,draft.Height),radius,radius);
-  var background=(SolidColorBrush)Brush(draft.Background);background.Opacity=draft.Opacity;
+  mediaPreview.Configure(draft,fontStore);canvas.Children.Add(mediaPreview);var background=Brushes.Transparent;if(mediaPreview.Error.Length>0)feedback.Text=mediaPreview.Error;
   if(ellipse)canvas.Children.Add(new System.Windows.Shapes.Ellipse{Width=draft.Width,Height=draft.Height,Fill=background,Stroke=Brush(draft.Border),StrokeThickness=draft.BorderWidth});
   else canvas.Children.Add(new Border{Width=draft.Width,Height=draft.Height,CornerRadius=new CornerRadius(radius),Background=background,BorderBrush=Brush(draft.Border),BorderThickness=new Thickness(draft.BorderWidth)});
   if(draft.GridEnabled){var lines=new PathGeometry();for(double x=draft.GridSize;x<draft.Width;x+=draft.GridSize)lines.AddGeometry(new LineGeometry(new Point(x,0),new Point(x,draft.Height)));for(double y=draft.GridSize;y<draft.Height;y+=draft.GridSize)lines.AddGeometry(new LineGeometry(new Point(0,y),new Point(draft.Width,y)));canvas.Children.Add(new System.Windows.Shapes.Path{Data=lines,Stroke=Brushes.White,StrokeThickness=.6,Opacity=.24,IsHitTestVisible=false});}

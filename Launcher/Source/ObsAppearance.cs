@@ -15,6 +15,9 @@ public sealed class ObsAppearance
  public string Shape{get;set;}="rounded";public string Background{get;set;}="#191821";public string Border{get;set;}="#494051";public string Text{get;set;}="#F5F3FA";public string Secondary{get;set;}="#AAA5B9";public string Accent{get;set;}="#C4A9F4";public string Font{get;set;}="Segoe UI";
  public bool GridEnabled{get;set;} public int GridSize{get;set;}=8;
  public string FontId{get;set;}="";
+ public string MediaId{get;set;}="";public string MediaFit{get;set;}="cover";
+ public double MediaOpacity{get;set;}=1;public double MediaScale{get;set;}=1;public double MediaX{get;set;}=.5;public double MediaY{get;set;}=.5;public bool MediaAnimate{get;set;}=true;
+ public static bool ValidMediaId(string? id)=>id!=null&&Regex.IsMatch(id,"^[a-f0-9]{64}\\.(png|jpg|bmp|gif|mp4|webm)$");
  public static bool ValidFontId(string? id)=>id!=null&&Regex.IsMatch(id,"^[a-f0-9]{64}\\.(ttf|otf)$");
  public double Snap(double value,double min,double max){double step=GridSize;return Math.Clamp(Math.Round(value/step,MidpointRounding.AwayFromZero)*step,Math.Ceiling(min/step)*step,Math.Floor(max/step)*step);}
  public Dictionary<string,ObsPart> Parts{get;set;}=DefaultParts();
@@ -29,6 +32,8 @@ public sealed class ObsAppearance
   Background=Hex(Background,"#191821");Border=Hex(Border,"#494051");Text=Hex(Text,"#F5F3FA");Secondary=Hex(Secondary,"#AAA5B9");Accent=Hex(Accent,"#C4A9F4");
   if(!new[]{"Segoe UI","Arial","Verdana","Georgia","Consolas"}.Contains(Font))Font="Segoe UI";
   GridSize=Math.Clamp(GridSize,2,32);if(!ValidFontId(FontId))FontId="";
+  if(!ValidMediaId(MediaId))MediaId="";if(MediaFit is not ("cover" or "contain" or "stretch"))MediaFit="cover";
+  MediaOpacity=Clamp(MediaOpacity,0,1,1);MediaScale=Clamp(MediaScale,1,3,1);MediaX=Clamp(MediaX,0,1,.5);MediaY=Clamp(MediaY,0,1,.5);
   Parts??=DefaultParts();foreach(var key in Keys){if(!Parts.TryGetValue(key,out var p)||p==null)Parts[key]=p=DefaultParts()[key];p.Width=Clamp(p.Width,key=="bar"?16:12,Width,40);p.Height=Clamp(p.Height,key=="bar"?2:12,Height,20);p.X=Clamp(p.X,0,Width-p.Width,0);p.Y=Clamp(p.Y,0,Height-p.Height,0);p.FontSize=Clamp(p.FontSize,8,48,16);
 }return this;
  }

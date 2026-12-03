@@ -13,7 +13,7 @@ namespace WidgetLauncher;
 
 public sealed record ObsState(int Version=1,string Title="",string Subtitle="",string Image="",double Progress=0,long UpdatedAt=0,double Position=0,double Duration=0,ObsAppearance? Appearance=null);
 public sealed class ObsEntry { public bool Enabled{get;set;} public string Token{get;set;}=Guid.NewGuid().ToString("N"); public string NoteId{get;set;}=""; public ObsAppearance Appearance{get;set;}=new(); }
-public sealed class ObsPreferences { public Dictionary<string,string> Fonts{get;set;}=new(); public Dictionary<string,ObsAppearance> PlayerPresets{get;set;}=new(); public int Port{get;set;}=18765; public Dictionary<string,ObsEntry> Widgets{get;set;}=new(); }
+public sealed class ObsPreferences { public Dictionary<string,string> Media{get;set;}=new(); public Dictionary<string,string> Fonts{get;set;}=new(); public Dictionary<string,ObsAppearance> PlayerPresets{get;set;}=new(); public int Port{get;set;}=18765; public Dictionary<string,ObsEntry> Widgets{get;set;}=new(); }
 
 public sealed partial class ObsBridge:IDisposable
 {
@@ -22,7 +22,7 @@ public sealed partial class ObsBridge:IDisposable
  public ObsPreferences Settings{get;}
  string SettingsPath=>Path.Combine(manager.Root,"Data","obs-settings.json");
  public bool Running=>listener!=null;
- public ObsBridge(WidgetManager manager){this.manager=manager;try{WidgetManager.RejectLinks(SettingsPath);if(new FileInfo(SettingsPath).Length>8*1024*1024)throw new InvalidDataException();Settings=JsonSerializer.Deserialize<ObsPreferences>(File.ReadAllText(SettingsPath))??new();}catch{Settings=new();}Settings.Widgets??=new();Settings.Fonts??=new();Settings.PlayerPresets??=new();foreach(var id in Settings.Widgets.Where(p=>p.Value==null).Select(p=>p.Key).ToArray())Settings.Widgets.Remove(id);foreach(var name in Settings.PlayerPresets.Where(p=>p.Value==null).Select(p=>p.Key).ToArray())Settings.PlayerPresets.Remove(name);if(Settings.Port<1024||Settings.Port>65535)Settings.Port=18765;}
+ public ObsBridge(WidgetManager manager){this.manager=manager;try{WidgetManager.RejectLinks(SettingsPath);if(new FileInfo(SettingsPath).Length>8*1024*1024)throw new InvalidDataException();Settings=JsonSerializer.Deserialize<ObsPreferences>(File.ReadAllText(SettingsPath))??new();}catch{Settings=new();}Settings.Media??=new();Settings.Widgets??=new();Settings.Fonts??=new();Settings.PlayerPresets??=new();foreach(var id in Settings.Widgets.Where(p=>p.Value==null).Select(p=>p.Key).ToArray())Settings.Widgets.Remove(id);foreach(var name in Settings.PlayerPresets.Where(p=>p.Value==null).Select(p=>p.Key).ToArray())Settings.PlayerPresets.Remove(name);if(Settings.Port<1024||Settings.Port>65535)Settings.Port=18765;}
  public ObsEntry Entry(string id){lock(gate){if(!Settings.Widgets.TryGetValue(id,out var e))Settings.Widgets[id]=e=new();return e;}}
  public void Save(){lock(gate){WidgetManager.RejectLinks(SettingsPath);string temp=SettingsPath+".tmp";WidgetManager.RejectLinks(temp);Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);if(File.Exists(temp))File.Delete(temp);using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,Settings);stream.Flush(true);}File.Move(temp,SettingsPath,true);}}
  public void ApplyAppearance(ObsAppearance appearance){lock(gate){var entry=Entry("mini-player");var old=entry.Appearance;entry.Appearance=appearance.Copy();try{Save();}catch{entry.Appearance=old;throw;}}}
@@ -56,8 +56,15 @@ public sealed partial class ObsBridge:IDisposable
     while(count<buffer.Length){int read=await stream.ReadAsync(buffer.AsMemory(count,buffer.Length-count),timeout.Token);if(read==0)return;count+=read;if(Encoding.ASCII.GetString(buffer,0,count).Contains("\r\n\r\n"))break;}
     string request=Encoding.ASCII.GetString(buffer,0,count);var lines=request.Split("\r\n");var first=lines[0].Split(' ');byte[]? binary=null;string body="",type="text/plain; charset=utf-8";int code=404;
     bool host=lines.Any(x=>x.Equals($"Host: 127.0.0.1:{Settings.Port}",StringComparison.OrdinalIgnoreCase));
-    if(first.Length==3&&first[0]=="GET"&&host&&request.Contains("\r\n\r\n")){
+    if(first.Length==3&&(first[0]=="GET"||first[0]=="HEAD")&&host&&request.Contains("\r\n\r\n")){
      var path=first[1].Split('?')[0].Split('/');
+     if(path.Length==5&&path[1]=="media"&&path[3]=="mini-player"){
+      var widget=manager.ReadCatalog().FirstOrDefault(w=>w.Id=="mini-player"&&w.Available&&w.ObsProtocol==1);
+      bool poster=path[4].EndsWith(".poster.png",StringComparison.Ordinal);string id=poster?path[4][..^11]:path[4];
+      if(widget!=null&&manager.IsInstalled(widget)&&Entry(widget.Id).Enabled&&path[2]==Entry(widget.Id).Token&&id==Entry(widget.Id).Appearance?.MediaId){
+       var file=MediaPath(id,poster);if(file!=null){timeout.CancelAfter(30000);await ServeMedia(stream,file,lines,first[0]=="HEAD",timeout.Token);return;}
+      }
+     }
      if(path.Length==5&&path[1]=="font"&&path[3]=="mini-player"){
       var widget=manager.ReadCatalog().FirstOrDefault(w=>w.Id=="mini-player"&&w.Available&&w.ObsProtocol==1);
       if(widget!=null&&manager.IsInstalled(widget)&&Entry(widget.Id).Enabled&&path[2]==Entry(widget.Id).Token){var file=FontPath(path[4]);if(file!=null){binary=File.ReadAllBytes(file);type=path[4].EndsWith(".otf")?"font/otf":"font/ttf";code=200;}}
@@ -67,7 +74,7 @@ public sealed partial class ObsBridge:IDisposable
       if(widget!=null&&manager.IsInstalled(widget)&&Entry(widget.Id).Enabled&&path[2]==Entry(widget.Id).Token){code=200;if(path[1]=="overlay"){body=Html;type="text/html; charset=utf-8";}else{body=JsonSerializer.Serialize(State(widget.Id));type="application/json; charset=utf-8";}}
      }
     }
-    byte[] bytes=binary??Encoding.UTF8.GetBytes(body);var header=Encoding.ASCII.GetBytes($"HTTP/1.1 {code} {(code==200?"OK":"Not Found")}\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n");await stream.WriteAsync(header,timeout.Token);await stream.WriteAsync(bytes,timeout.Token);
+    byte[] bytes=binary??Encoding.UTF8.GetBytes(body);var header=Encoding.ASCII.GetBytes($"HTTP/1.1 {code} {(code==200?"OK":"Not Found")}\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n");await stream.WriteAsync(header,timeout.Token);if(first[0]!="HEAD")await stream.WriteAsync(bytes,timeout.Token);
    }catch{}finally{slots.Release();}
   }
  }
@@ -95,14 +102,51 @@ const resizeObserver=new ResizeObserver(scrollText);resizeObserver.observe(title
 function customFont(a){const id=a.FontId||'';if(id===fontKey)return;fontKey=id;if(activeFont){document.fonts.delete(activeFont);activeFont=null;}if(!/^[a-f0-9]{64}\.(ttf|otf)$/.test(id))return;
  const face=new FontFace('OBS-'+id,`url("${location.pathname.replace('/overlay/','/font/')}/${id}")`);activeFont=face;face.load().then(()=>{if(activeFont!==face)return;document.fonts.add(face);scrollText();}).catch(()=>{});
 }
+
+let mediaNode=null,mediaId='',mediaOptions=null,obsVisible=true;
+function layoutMedia(){
+ if(!mediaNode||!mediaOptions)return;const a=mediaOptions,w=mediaNode.videoWidth||mediaNode.naturalWidth||1,h=mediaNode.videoHeight||mediaNode.naturalHeight||1;
+ const factor=a.MediaFit==='contain'?Math.min(a.Width/w,a.Height/h):Math.max(a.Width/w,a.Height/h);
+ const width=(a.MediaFit==='stretch'?a.Width:w*factor)*(a.MediaScale||1),height=(a.MediaFit==='stretch'?a.Height:h*factor)*(a.MediaScale||1);
+ mediaNode.style.cssText=`position:absolute;width:${width}px;height:${height}px;left:${(a.Width-width)*(a.MediaX??.5)}px;top:${(a.Height-height)*(a.MediaY??.5)}px;opacity:${a.MediaOpacity??1};object-fit:fill;pointer-events:none`;
+}
+function syncMedia(){
+ if(!mediaNode||!mediaOptions)return;const a=mediaOptions,visible=obsVisible&&!document.hidden&&card.style.display!=='none'&&a.Opacity>0&&(a.MediaOpacity??1)>0;
+ const animate=visible&&a.MediaAnimate!==false;
+ if(mediaNode.tagName==='VIDEO'){if(animate){if(mediaNode.paused)mediaNode.play().catch(()=>{});}else mediaNode.pause();}
+ else if(mediaId.endsWith('.gif')){
+  const url=location.pathname.replace('/overlay/','/media/')+'/'+mediaId+(animate?'':'.poster.png');
+  if(mediaNode.getAttribute('src')!==url)mediaNode.src=url;
+ }
+}
+function backgroundMedia(a,bg){
+ mediaOptions=a;const id=/^[a-f0-9]{64}\.(png|jpg|bmp|gif|mp4|webm)$/.test(a.MediaId||'')?a.MediaId:'';
+ if(id!==mediaId){
+  if(mediaNode){if(mediaNode.tagName==='VIDEO'){mediaNode.pause();mediaNode.removeAttribute('src');mediaNode.load();}mediaNode.remove();}
+  mediaId=id;mediaNode=null;
+  if(id){const video=/\.(mp4|webm)$/.test(id);mediaNode=document.createElement(video?'video':'img');mediaNode.id='background-media';
+   if(video){mediaNode.loop=true;mediaNode.muted=true;mediaNode.defaultMuted=true;mediaNode.playsInline=true;mediaNode.preload='metadata';mediaNode.addEventListener('loadedmetadata',()=>{layoutMedia();syncMedia();});}
+   else{mediaNode.alt='';mediaNode.addEventListener('load',layoutMedia);}
+   mediaNode.addEventListener('error',()=>{card.dataset.mediaError='Файл или кодек фона недоступен';});
+   delete card.dataset.mediaError;bg.appendChild(mediaNode);
+   mediaNode.src=location.pathname.replace('/overlay/','/media/')+'/'+id+(id.endsWith('.gif')&&a.MediaAnimate===false?'.poster.png':'');
+  }
+ }
+ layoutMedia();syncMedia();
+}
+document.addEventListener('visibilitychange',syncMedia);
+window.addEventListener('obsSourceVisibleChanged',event=>{obsVisible=event.detail.visible!==false;syncMedia();});
+
 function appearance(a){if(!a)return;const key=JSON.stringify(a);if(key===appearanceKey)return;appearanceKey=key;customFont(a);
 const map={cover:'art',title:'title',artist:'subtitle',elapsed:'elapsed',duration:'duration',bar:'bar'};
 card.style.cssText=`position:relative;display:block;box-sizing:content-box;width:${a.Width}px;height:${a.Height}px;max-width:none;min-height:0;margin:4px;padding:0;border:0;border-radius:${a.Shape==='circle'?'50%':(a.Shape==='rectangle'?0:a.Radius)+'px'};overflow:hidden;background:transparent;`;
-let bg=document.getElementById('custom-background');if(!bg){bg=document.createElement('div');bg.id='custom-background';card.prepend(bg);}bg.style.cssText=`position:absolute;inset:0;box-sizing:border-box;border:${a.BorderWidth}px solid ${a.Border};border-radius:inherit;background:rgba(${parseInt(a.Background.slice(1,3),16)},${parseInt(a.Background.slice(3,5),16)},${parseInt(a.Background.slice(5,7),16)},${a.Opacity});pointer-events:none`;
-for(const [key,id] of Object.entries(map)){const p=a.Parts[key],e=document.getElementById(id);card.appendChild(e);e.style.cssText=`position:absolute;box-sizing:border-box;left:${p.X}px;top:${p.Y}px;width:${p.Width}px;height:${p.Height}px;margin:0;display:${p.Visible?'block':'none'};font-family:${a.FontId?"'OBS-"+a.FontId+"',":''}'${a.Font}';font-size:${p.FontSize}px;line-height:1.25;overflow:hidden;white-space:nowrap;color:${key==='title'?a.Text:a.Secondary};`;if(key==='duration')e.style.textAlign='right';if(key==='cover'){if(p.Visible)e.style.display='grid';e.style.borderRadius='12px';e.style.overflow='hidden';}if(key==='bar'){e.style.borderRadius='4px';e.style.background='#40394F';e.style.overflow='hidden';}}
+let bg=document.getElementById('custom-background');if(!bg){bg=document.createElement('div');bg.id='custom-background';card.prepend(bg);}bg.style.cssText=`position:absolute;inset:0;overflow:hidden;border-radius:inherit;background:${a.Background};opacity:${a.Opacity};pointer-events:none`;
+backgroundMedia(a,bg);
+let outline=document.getElementById('custom-outline');if(!outline){outline=document.createElement('div');outline.id='custom-outline';card.appendChild(outline);}outline.style.cssText=`position:absolute;inset:0;border:${a.BorderWidth}px solid ${a.Border};border-radius:inherit;pointer-events:none;z-index:1`;
+for(const [key,id] of Object.entries(map)){const p=a.Parts[key],e=document.getElementById(id);card.appendChild(e);e.style.cssText=`position:absolute;z-index:2;box-sizing:border-box;left:${p.X}px;top:${p.Y}px;width:${p.Width}px;height:${p.Height}px;margin:0;display:${p.Visible?'block':'none'};font-family:${a.FontId?"'OBS-"+a.FontId+"',":''}'${a.Font}';font-size:${p.FontSize}px;line-height:1.25;overflow:hidden;white-space:nowrap;color:${key==='title'?a.Text:a.Secondary};`;if(key==='duration')e.style.textAlign='right';if(key==='cover'){if(p.Visible)e.style.display='grid';e.style.borderRadius='12px';e.style.overflow='hidden';}if(key==='bar'){e.style.borderRadius='4px';e.style.background='#40394F';e.style.overflow='hidden';}}
 fill.style.background=a.Accent;
 }
-async function refresh(){try{const r=await fetch(location.pathname.replace('/overlay/','/state/'),{cache:'no-store'});if(!r.ok)throw Error();const s=await r.json();setText(title,s.Title||'');setText(sub,s.Subtitle||'');if(!s.Appearance)sub.style.display=s.Subtitle?'block':'none';cover.style.display=s.Image?'block':'none';if(s.Image&&cover.getAttribute('src')!==s.Image)cover.src=s.Image;elapsed.textContent=time(s.Position);duration.textContent=s.Duration>0?time(s.Duration):'—:—';fill.style.width=((s.Progress||0)*100)+'%';appearance(s.Appearance);card.style.display=s.Title?(s.Appearance?'block':'flex'):'none';scrollText();}catch{card.style.display='none';}setTimeout(refresh,1000)}refresh();
+async function refresh(){try{const r=await fetch(location.pathname.replace('/overlay/','/state/'),{cache:'no-store'});if(!r.ok)throw Error();const s=await r.json();setText(title,s.Title||'');setText(sub,s.Subtitle||'');if(!s.Appearance)sub.style.display=s.Subtitle?'block':'none';cover.style.display=s.Image?'block':'none';if(s.Image&&cover.getAttribute('src')!==s.Image)cover.src=s.Image;elapsed.textContent=time(s.Position);duration.textContent=s.Duration>0?time(s.Duration):'—:—';fill.style.width=((s.Progress||0)*100)+'%';appearance(s.Appearance);card.style.display=s.Title?(s.Appearance?'block':'flex'):'none';syncMedia();scrollText();}catch{card.style.display='none';syncMedia();}setTimeout(refresh,1000)}refresh();
 </script></html>
 """;
 }

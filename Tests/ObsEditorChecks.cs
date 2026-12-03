@@ -27,9 +27,22 @@ static class ObsEditorChecks{
  All<ComboBox>(editor).First().SelectedIndex=1;editor.Close();Check(applied==1&&live.Shape=="circle","Closing an edited draft does not apply it");
  var bad=new ObsAppearance{Width=double.PositiveInfinity,Background="red;url(test)",Shape="invalid"};bad.Parts["title"].X=99999;bad.Normalize();Check(bad.Width==360&&bad.Background=="#191821"&&bad.Parts["title"].X+bad.Parts["title"].Width<=bad.Width,"Appearance normalization bounds positions and rejects CSS injection");
  for(int step=2;step<=32;step++){var a=new ObsAppearance{GridEnabled=true,GridSize=step};var before=a.Copy();a.AlignToGrid();Check(a.Parts.All(pair=>pair.Value.X%step==0&&pair.Value.Y%step==0&&pair.Value.Width==before.Parts[pair.Key].Width&&pair.Value.Height==before.Parts[pair.Key].Height&&pair.Value.X+pair.Value.Width<=a.Width&&pair.Value.Y+pair.Value.Height<=a.Height),"Grid preserves sizes and aligns positions for step "+step);}
- Gestures(owner);HistoryChecks(owner,fonts);
+ Gestures(owner);HistoryChecks(owner,fonts);MediaChecks(owner,fonts,fixture,args[0]+".media.png");
  var free=new ObsAppearance{GridEnabled=false};free.Parts["title"].X=7.5;free.Normalize();Check(free.Parts["title"].X==7.5,"Grid off preserves free positioning");owner.Close();return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
  static ObsAppearance Draft(ObsAppearanceEditor editor)=>(ObsAppearance)typeof(ObsAppearanceEditor).GetField("draft",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(editor)!;
+ static void MediaChecks(Window owner,ObsBridge store,string fixture,string preview){
+  string file=Path.Combine(fixture,"animated.gif");File.WriteAllBytes(file,Convert.FromBase64String("R0lGODlhQAAgAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQAAgAAAISwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPnyADAgAh+QQBCgABACwAAAAAQAAgAIEAAP8AAAAAAAAAAAAISwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPnyADAgA7"));
+  string id=store.ImportMedia(file);File.Delete(file);int applies=0;
+  var editor=new ObsAppearanceEditor(owner,new(),new(),_=>applies++,(_,_)=>{},Brushes.Black,Brushes.DimGray,Brushes.White,Brushes.Gray,Brushes.MediumPurple,store);
+  editor.UseMedia(id);var renderer=All<ObsBackgroundPreview>(editor).Single();Check(renderer.FrameCount==2&&renderer.Error=="","Imported GIF decodes both frames in editor after deleting original");
+  editor.Undo();Check(Draft(editor).MediaId=="","Selecting media is undoable");editor.Redo();Check(Draft(editor).MediaId==id,"Redo restores media and preview");
+  var opacity=All<Slider>(editor).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)=="Непрозрачность файла, %");opacity.Value=25;Check(Draft(editor).MediaOpacity==.25&&applies==0,"Opacity control affects draft only");
+  editor.Undo();Check(Draft(editor).MediaOpacity==1,"Undo restores media opacity");editor.Redo();Check(Draft(editor).MediaOpacity==.25,"Redo restores media opacity");
+  var animation=All<CheckBox>(editor).Single(x=>Equals(x.Content,"Анимация GIF / видео"));animation.IsChecked=false;animation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Check(!Draft(editor).MediaAnimate&&!renderer.AnimationRunning,"Animation toggle stops GIF preview");
+  foreach(var shape in new[]{"circle","rectangle","rounded"}){var a=Draft(editor);a.Shape=shape;editor.ClearSelection();Check(All<Canvas>(editor).Any(x=>shape=="circle"?x.Clip is EllipseGeometry:x.Clip is RectangleGeometry),"Background is clipped with body: "+shape);}
+  var content=(FrameworkElement)editor.Content;editor.Content=null;var background=new Border{Background=editor.Background,Child=content};editor.Content=background;background.Measure(new Size(1080,760));background.Arrange(new Rect(0,0,1080,760));background.UpdateLayout();var bitmap=new RenderTargetBitmap(1080,760,96,96,PixelFormats.Pbgra32);bitmap.Render(background);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));using(var output=File.Create(preview))png.Save(output);
+  Check(applies==0,"Import and all background changes leave live stream untouched");editor.Close();Check(!renderer.AnimationRunning,"Closing editor releases animation timer");
+ }
  static int Selected(ObsAppearanceEditor editor)=>((HashSet<string>)typeof(ObsAppearanceEditor).GetField("selection",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(editor)!).Count;
  static bool Near(double a,double b)=>Math.Abs(a-b)<.00001;
  static void Gestures(Window owner){

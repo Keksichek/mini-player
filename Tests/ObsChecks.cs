@@ -8,6 +8,27 @@ using System.Threading.Tasks;
 using WidgetLauncher;
 class ObsChecks{
  static void Check(bool b,string s){if(!b)throw new Exception(s);Console.WriteLine("PASS "+s);}
+ static async Task MediaChecks(ObsBridge bridge,Widget widget,HttpClient client,string root){
+  string original=Path.Combine(root,"background.png");File.Copy(Path.Combine(Environment.CurrentDirectory,"player-icon.png"),original,true);
+  string id=bridge.ImportMedia(original);Check(bridge.ImportMedia(original)==id&&bridge.Settings.Media.Count==1,"Media imports are deduplicated");File.Delete(original);
+  string url=bridge.Url(widget.Id).Replace("/overlay/","/media/")+"/"+id;
+  Check((await client.GetAsync(url)).StatusCode==HttpStatusCode.NotFound,"Unapplied background is not exposed to OBS");
+  var appearance=bridge.Entry(widget.Id).Appearance.Copy();appearance.MediaId=id;appearance.MediaOpacity=.4;appearance.MediaX=.2;appearance.MediaScale=1.5;bridge.ApplyAppearance(appearance);
+  byte[] expected=File.ReadAllBytes(bridge.MediaPath(id)!);var response=await client.GetAsync(url);
+  Check(response.Content.Headers.ContentType!.MediaType=="image/png"&&Convert.ToBase64String(await response.Content.ReadAsByteArrayAsync())==Convert.ToBase64String(expected),"Background survives deletion of original and serves exact bytes");
+  Check((await client.GetAsync(url+".poster.png")).IsSuccessStatusCode,"Static poster is available for suspended animation");
+  using(var request=new HttpRequestMessage(HttpMethod.Get,url)){request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(4,19);var partial=await client.SendAsync(request);Check(partial.StatusCode==HttpStatusCode.PartialContent&&partial.Content.Headers.ContentRange!.From==4&&Convert.ToBase64String(await partial.Content.ReadAsByteArrayAsync())==Convert.ToBase64String(expected[4..20]),"Byte ranges return requested slice for video seeking");}
+  using(var request=new HttpRequestMessage(HttpMethod.Get,url)){request.Headers.TryAddWithoutValidation("Range","bytes=-9");var partial=await client.SendAsync(request);Check(Convert.ToBase64String(await partial.Content.ReadAsByteArrayAsync())==Convert.ToBase64String(expected[^9..]),"Suffix byte ranges work");}
+  using(var request=new HttpRequestMessage(HttpMethod.Get,url)){request.Headers.TryAddWithoutValidation("Range","bytes=999999999-");var invalid=await client.SendAsync(request);Check(invalid.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable&&invalid.Content.Headers.ContentRange!.Length==expected.Length,"Invalid range returns 416 and full size");}
+  using(var request=new HttpRequestMessage(HttpMethod.Head,url)){var head=await client.SendAsync(request);Check(head.IsSuccessStatusCode&&head.Content.Headers.ContentLength==expected.Length&&(await head.Content.ReadAsByteArrayAsync()).Length==0,"HEAD reports media length without a response body");}
+  Check((await client.GetAsync(url.Replace(bridge.Entry(widget.Id).Token,"wrong"))).StatusCode==HttpStatusCode.NotFound,"Background requires correct widget token");
+  Check((await client.GetAsync(url.Replace(id,"%2e%2e%2fobs-settings.json"))).StatusCode==HttpStatusCode.NotFound,"Media route rejects traversal");
+  bridge.SavePreset("Media",appearance);bridge.Enable(widget,false);Check((await client.GetAsync(url)).StatusCode==HttpStatusCode.NotFound,"Disabling widget revokes media access");bridge.Enable(widget,true);
+  using(var restarted=new ObsBridge(new WidgetManager(root))){Check(restarted.Entry(widget.Id).Appearance.MediaId==id&&restarted.Settings.PlayerPresets["Media"].MediaScale==1.5&&File.Exists(restarted.MediaPath(id)),"Media selection, files, transparency and presets survive restart");}
+  string invalidFile=Path.Combine(root,"invalid.png");File.WriteAllText(invalidFile,"<html>not an image</html>");bool rejected=false;try{bridge.ImportMedia(invalidFile);}catch{rejected=true;}Check(rejected,"Disguised image is rejected");
+  string huge=Path.Combine(root,"huge.mp4");using(var file=File.Create(huge))file.SetLength(ObsBridge.MaxMediaBytes+1);rejected=false;try{bridge.ImportMedia(huge);}catch{rejected=true;}Check(rejected,"Oversized video is rejected before reading into memory");File.Delete(huge);
+  var history=new ObsHistory(appearance);var changed=appearance.Copy();changed.MediaId="";changed.MediaOpacity=.8;history.Record(changed);Check(history.Undo()!.MediaId==id&&history.Redo()!.MediaId=="","Background changes participate in undo and redo");
+ }
  static async Task<int> Main(string[] args){try{
  var root=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.Combine(root,"Catalog"));
  var widgets=new[]{new Widget{Id="notes",Available=true,Name="Notes",Version="1",Package="notes.zip",Executable="Notes.exe",ObsProtocol=1},new Widget{Id="future",Available=true,Name="Future",Version="1",Package="future.zip",Executable="Future.exe",ObsProtocol=1},new Widget{Id="mini-player",Available=true,Name="Player",Version="1",Package="player.zip",Executable="Player.exe",ObsProtocol=1}};
@@ -39,6 +60,7 @@ class ObsChecks{
   var withFont=live.Appearance.Copy();withFont.FontId=fontId;bridge.ApplyAppearance(withFont);Check(bridge.State("mini-player").Appearance!.FontId==fontId,"Custom font selection reaches overlay");
   bridge.SavePreset("Font",withFont);bridge.Enable(widgets[2],false);Check((await client.GetAsync(fontUrl)).StatusCode==HttpStatusCode.NotFound,"Disabling player also revokes its font URL");bridge.Enable(widgets[2],true);
   bridge.SavePreset("Round",ObsAppearance.Preset("circle"));Check(bridge.State("mini-player").Appearance!.Width==480,"Saving preset leaves current stream unchanged");
+  await MediaChecks(bridge,widgets[2],client,root);
   File.WriteAllText(file,JsonSerializer.Serialize(new ObsState(Title:"stale",UpdatedAt:1)));Check(bridge.State("future").Title=="","Stale state hides stopped widget");
   bridge.Enable(widgets[0],false);Check((await client.GetAsync(url)).StatusCode==HttpStatusCode.NotFound,"Disabling immediately revokes source");bridge.Enable(widgets[0],true);
  }
